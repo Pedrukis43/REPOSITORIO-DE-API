@@ -1,0 +1,68 @@
+{
+  "info": {
+    "name": "RutaMaya - Corridas",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "variable": [
+    { "key": "baseUrl", "value": "http://localhost:3001" },
+    { "key": "idCorrida", "value": "" }
+  ],
+  "item": [
+    {
+      "name": "Programar corrida",
+      "request": {
+        "method": "POST",
+        "url": "{{baseUrl}}/api/corridas",
+        "header": [{ "key": "Content-Type", "value": "application/json" }],
+        "body": { "mode": "raw", "raw": "{\"id_ruta\": 1, \"tipo_servicio\": \"EJECUTIVO\", \"fecha_hora_salida_prog\": \"2027-01-15 08:00\"}" }
+      },
+      "event": [{ "listen": "test", "script": { "exec": [
+        "pm.test('201 PROGRAMADA', () => {",
+        "  pm.response.to.have.status(201);",
+        "  pm.expect(pm.response.json().estado).to.eql('PROGRAMADA');",
+        "});",
+        "pm.collectionVariables.set('idCorrida', pm.response.json().id_corrida);"
+      ] } }]
+    },
+    {
+      "name": "Ruta inexistente",
+      "request": {
+        "method": "POST",
+        "url": "{{baseUrl}}/api/corridas",
+        "header": [{ "key": "Content-Type", "value": "application/json" }],
+        "body": { "mode": "raw", "raw": "{\"id_ruta\": 9999, \"tipo_servicio\": \"EJECUTIVO\", \"fecha_hora_salida_prog\": \"2027-01-15 08:00\"}" }
+      },
+      "event": [{ "listen": "test", "script": { "exec": ["pm.test('400', () => pm.response.to.have.status(400));"] } }]
+    },
+    {
+      "name": "Fecha que no existe",
+      "request": {
+        "method": "POST",
+        "url": "{{baseUrl}}/api/corridas",
+        "header": [{ "key": "Content-Type", "value": "application/json" }],
+        "body": { "mode": "raw", "raw": "{\"id_ruta\": 1, \"tipo_servicio\": \"EJECUTIVO\", \"fecha_hora_salida_prog\": \"2027-02-30 08:00\"}" }
+      },
+      "event": [{ "listen": "test", "script": { "exec": ["pm.test('400', () => pm.response.to.have.status(400));"] } }]
+    },
+    {
+      "name": "Cancelar corrida",
+      "request": { "method": "PATCH", "url": "{{baseUrl}}/api/corridas/{{idCorrida}}/cancelar" },
+      "event": [{ "listen": "test", "script": { "exec": [
+        "pm.test('200 CANCELADA', () => {",
+        "  pm.response.to.have.status(200);",
+        "  pm.expect(pm.response.json().estado).to.eql('CANCELADA');",
+        "});"
+      ] } }]
+    },
+    {
+      "name": "Cancelar otra vez",
+      "request": { "method": "PATCH", "url": "{{baseUrl}}/api/corridas/{{idCorrida}}/cancelar" },
+      "event": [{ "listen": "test", "script": { "exec": ["pm.test('409', () => pm.response.to.have.status(409));"] } }]
+    },
+    {
+      "name": "Cancelar corrida inexistente",
+      "request": { "method": "PATCH", "url": "{{baseUrl}}/api/corridas/9999/cancelar" },
+      "event": [{ "listen": "test", "script": { "exec": ["pm.test('404', () => pm.response.to.have.status(404));"] } }]
+    }
+  ]
+}
