@@ -1,14 +1,20 @@
 services:
-  mysql_db:
-    image: mysql:8.0
+  postgres_db:
+    image: postgres:17
     environment:
-      MYSQL_ROOT_PASSWORD: secret
-      MYSQL_DATABASE: rutamaya
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: secret
+      POSTGRES_DB: rutamaya
     ports:
-      - "3307:3306"
+      - "127.0.0.1:${DB_PORT:-5432}:5432"
     volumes:
-      - ./sql:/docker-entrypoint-initdb.d
-      - db_data:/var/lib/mysql
+      - ./sql:/docker-entrypoint-initdb.d:ro
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "postgres", "-d", "rutamaya"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
 
 volumes:
-  db_data:
+  postgres_data:
