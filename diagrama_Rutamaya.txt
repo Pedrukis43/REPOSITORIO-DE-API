@@ -1,0 +1,293 @@
+Enum tipo_servicio {
+  ECONOMICO
+  PRIMERA_CLASE
+  EJECUTIVO
+}
+
+Enum estado_corrida {
+  PROGRAMADA
+  EN_CURSO
+  FINALIZADA
+  CANCELADA
+}
+
+Enum estado_boleto {
+  VIGENTE
+  USADO
+  CANCELADO
+}
+
+Enum tipo_operacion_anden {
+  ABORDAJE
+  DESCENSO
+  PASO
+}
+
+Enum rol_conductor {
+  TITULAR
+  RELEVO
+}
+
+Enum estado_mantenimiento {
+  OPERATIVA
+  EN_MANTENIMIENTO
+  FUERA_DE_SERVICIO
+}
+
+Enum estado_equipaje {
+  DOCUMENTADO
+  EN_TRANSITO
+  DESCARGADO
+  ENTREGADO
+  PENDIENTE_DEVOLUCION
+}
+
+Enum tipo_pago {
+  PAGO
+  REEMBOLSO
+}
+
+Enum tipo_cambio_boleto {
+  CAMBIO_HORARIO
+  CAMBIO_ASIENTO
+  CANCELACION
+}
+
+// ---------- 1. RUTAS, ESCALAS Y CORRIDAS ----------
+Table terminal {
+  id_terminal int [pk, increment]
+  nombre varchar(100) [not null]
+  ciudad varchar(80) [not null]
+  estado varchar(60)
+}
+
+Table ruta {
+  id_ruta int [pk, increment]
+  nombre varchar(100) [not null]
+  activa boolean [not null, default: true]
+}
+
+// Secuencia ordenada de paradas de una ruta
+Table ruta_escala {
+  id_ruta_escala int [pk, increment]
+  id_ruta int [not null, ref: > ruta.id_ruta]
+  id_terminal int [not null, ref: > terminal.id_terminal]
+  orden_escala int [not null]
+  distancia_km_anterior decimal(8,2) [note: 'Distancia desde la escala previa']
+  minutos_estimados_anterior int [note: 'Tiempo estimado desde la escala previa']
+
+  indexes {
+    (id_ruta, orden_escala) [unique]
+    (id_ruta, id_terminal) [unique]
+  }
+}
+
+// Tarifa por tramo y tipo de servicio
+Table tarifa_tramo {
+  id_tarifa int [pk, increment]
+  id_ruta int [not null, ref: > ruta.id_ruta]
+  tipo_servicio tipo_servicio [not null]
+  id_escala_origen int [not null, ref: > ruta_escala.id_ruta_escala]
+  id_escala_destino int [not null, ref: > ruta_escala.id_ruta_escala]
+  precio decimal(10,2) [not null]
+
+  indexes {
+    (id_ruta, tipo_servicio, id_escala_origen, id_escala_destino) [unique]
+  }
+}
+
+Table corrida {
+  id_corrida int [pk, increment]
+  id_ruta int [not null, ref: > ruta.id_ruta]
+  tipo_servicio tipo_servicio [not null]
+  fecha_hora_salida_prog datetime [not null]
+  fecha_hora_llegada_prog datetime [not null]
+  estado estado_corrida [not null, default: 'PROGRAMADA']
+}
+
+// Itinerario real de cada corrida: programado vs real por escala
+Table corrida_escala {
+  id_corrida_escala int [pk, increment]
+  id_corrida int [not null, ref: > corrida.id_corrida]
+  id_ruta_escala int [not null, ref: > ruta_escala.id_ruta_escala]
+  orden_escala int [not null]
+  llegada_prog datetime
+  salida_prog datetime
+  llegada_real datetime
+  salida_real datetime
+
+  indexes {
+    (id_corrida, orden_escala) [unique]
+    (id_corrida, id_ruta_escala) [unique]
+  }
+}
+
+// ---------- 3. FLOTILLA Y CONDUCTORES ----------
+Table unidad {
+  id_unidad int [pk, increment]
+  numero_economico varchar(20) [not null, unique]
+  placas varchar(15) [not null, unique]
+  capacidad int [not null]
+  tipo_servicio tipo_servicio [not null]
+  tipo_licencia_requerida varchar(10) [not null]
+  estado_mantenimiento estado_mantenimiento [not null, default: 'OPERATIVA']
+  fecha_ultimo_mantenimiento date
+}
+
+Table asiento {
+  id_asiento int [pk, increment]
+  id_unidad int [not null, ref: > unidad.id_unidad]
+  numero_asiento varchar(5) [not null]
+
+  indexes {
+    (id_unidad, numero_asiento) [unique]
+  }
+}
+
+Table conductor {
+  id_conductor int [pk, increment]
+  nombre varchar(80) [not null]
+  apellidos varchar(100) [not null]
+  telefono varchar(20)
+  activo boolean [not null, default: true]
+}
+
+Table licencia {
+  id_licencia int [pk, increment]
+  id_conductor int [not null, ref: > conductor.id_conductor]
+  numero_licencia varchar(30) [not null, unique]
+  tipo_licencia varchar(10) [not null]
+  vigencia_inicio date [not null]
+  vigencia_fin date [not null]
+}
+
+// Asignaciones separadas de la corrida: conservan historial de reasignaciones
+Table corrida_unidad {
+  id_corrida_unidad int [pk, increment]
+  id_corrida int [not null, ref: > corrida.id_corrida]
+  id_unidad int [not null, ref: > unidad.id_unidad]
+  fecha_asignacion datetime [not null]
+  fecha_liberacion datetime [note: 'NULL = asignación vigente']
+  motivo_cambio varchar(200)
+}
+
+Table corrida_conductor {
+  id_corrida_conductor int [pk, increment]
+  id_corrida int [not null, ref: > corrida.id_corrida]
+  id_conductor int [not null, ref: > conductor.id_conductor]
+  rol rol_conductor [not null]
+  fecha_asignacion datetime [not null]
+  fecha_liberacion datetime [note: 'NULL = asignación vigente']
+  motivo_cambio varchar(200)
+  opero_realmente boolean [not null, default: false]
+}
+
+// ---------- 4. ANDENES ----------
+Table anden {
+  id_anden int [pk, increment]
+  id_terminal int [not null, ref: > terminal.id_terminal]
+  numero varchar(10) [not null]
+  tipo_operacion tipo_operacion_anden [not null]
+  cupo_maximo int [not null, default: 1]
+
+  indexes {
+    (id_terminal, numero) [unique]
+  }
+}
+
+Table asignacion_anden {
+  id_asignacion_anden int [pk, increment]
+  id_corrida_escala int [not null, ref: > corrida_escala.id_corrida_escala]
+  id_anden int [not null, ref: > anden.id_anden]
+  inicio_prog datetime [not null]
+  fin_prog datetime [not null]
+  inicio_real datetime
+  fin_real datetime
+  liberado boolean [not null, default: false]
+}
+
+// ---------- 2. PASAJEROS, BOLETOS Y PAGOS ----------
+Table pasajero {
+  id_pasajero int [pk, increment]
+  nombre varchar(80) [not null]
+  apellidos varchar(100) [not null]
+  telefono varchar(20)
+  correo varchar(120)
+}
+
+Table descuento {
+  id_descuento int [pk, increment]
+  nombre varchar(50) [not null, unique, note: 'Estudiante, INAPAM, Menor, Viaje redondo']
+  porcentaje decimal(5,2) [not null]
+}
+
+Table boleto {
+  id_boleto int [pk, increment]
+  id_corrida int [not null, ref: > corrida.id_corrida]
+  id_pasajero int [not null, ref: > pasajero.id_pasajero]
+  id_asiento int [not null, ref: > asiento.id_asiento]
+  id_escala_origen int [not null, ref: > corrida_escala.id_corrida_escala]
+  id_escala_destino int [not null, ref: > corrida_escala.id_corrida_escala]
+  id_descuento int [ref: > descuento.id_descuento]
+  id_boleto_redondo int [ref: - boleto.id_boleto, note: 'Boleto de regreso (viaje redondo)']
+  precio_base decimal(10,2) [not null]
+  monto_descuento decimal(10,2) [not null, default: 0]
+  total decimal(10,2) [not null]
+  estado estado_boleto [not null, default: 'VIGENTE']
+  fecha_compra datetime [not null]
+}
+
+// Un registro por tramo ocupado
+Table boleto_tramo {
+  id_boleto_tramo int [pk, increment]
+  id_boleto int [not null, ref: > boleto.id_boleto]
+  id_corrida int [not null, ref: > corrida.id_corrida]
+  id_asiento int [not null, ref: > asiento.id_asiento]
+  orden_tramo int [not null, note: 'Tramo entre orden_escala N y N+1']
+
+  indexes {
+    (id_corrida, id_asiento, orden_tramo) [unique, note: 'Evita sobreventa por tramo']
+  }
+}
+
+Table pago {
+  id_pago int [pk, increment]
+  id_boleto int [not null, ref: > boleto.id_boleto]
+  tipo tipo_pago [not null, default: 'PAGO']
+  monto decimal(10,2) [not null]
+  metodo_pago varchar(30) [not null]
+  fecha_pago datetime [not null]
+}
+
+Table boleto_historial {
+  id_historial int [pk, increment]
+  id_boleto int [not null, ref: > boleto.id_boleto]
+  tipo_cambio tipo_cambio_boleto [not null]
+  valor_anterior varchar(200)
+  valor_nuevo varchar(200)
+  fecha_cambio datetime [not null]
+}
+
+// ---------- 5. EQUIPAJE ----------
+Table equipaje {
+  id_equipaje int [pk, increment]
+  id_boleto int [not null, ref: > boleto.id_boleto]
+  id_corrida int [not null, ref: > corrida.id_corrida]
+  talon varchar(30) [not null, unique, note: 'Comprobante único por bulto']
+  descripcion varchar(200) [not null]
+  peso decimal(6,2) [not null]
+  estado estado_equipaje [not null, default: 'DOCUMENTADO']
+  observacion varchar(250)
+  fecha_entrega datetime
+}
+
+// Auditoría de cambios de estado y entrega validando talón
+Table equipaje_historial {
+  id_equipaje_historial int [pk, increment]
+  id_equipaje int [not null, ref: > equipaje.id_equipaje]
+  estado_anterior estado_equipaje
+  estado_nuevo estado_equipaje [not null]
+  observacion varchar(250)
+  talon_presentado varchar(30)
+  fecha_cambio datetime [not null]
+}
