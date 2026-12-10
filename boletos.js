@@ -1,83 +1,123 @@
-import { mostrarMensaje, solicitarApi } from './api.js';
+const express = require('express');
+const db = require('./db');
 
-const venta = document.querySelector('#form-venta');
-const cambio = document.querySelector('#form-cambio');
-const mensajeVenta = document.querySelector('#mensaje-venta');
-const mensajeCambio = document.querySelector('#mensaje-cambio');
-const resultadoVenta = document.querySelector('#resultado-boleto');
-const resultadoCambio = document.querySelector('#resultado-cambio');
+const router = express.Router();
+const ID_MAXIMO = 2147483647;
+const CAMPOS_BOLETO = 'id_boleto, id_corrida, nombre_pasajero, id_asiento, orden_escala_origen, orden_escala_destino, estado';
 
-function prepararEnvio(formulario, mensaje, guardar) {
-  const boton = formulario.querySelector('button[type="submit"]');
-  formulario.addEventListener('submit', async (event) => {
-    event.preventDefault();
-    boton.disabled = true;
-    mostrarMensaje(mensaje, 'Guardando…');
-    try {
-      await guardar(new FormData(formulario));
-    } catch (error) {
-      // Aquí se muestran también los bloqueos del trigger (traslape de tramo)
-      mostrarMensaje(mensaje, error.message, 'error');
-    } finally {
-      boton.disabled = false;
-    }
-  });
+function idValido(id) {
+  return /^\d+$/.test(String(id)) && Number(id) >= 1 && Number(id) <= ID_MAXIMO;
 }
 
-function numeroOpcional(valor) {
-  return valor === null || String(valor).trim() === '' ? undefined : Number(valor);
-}
-
-function mostrarBoleto(boleto, prefijo, contenedor) {
-  document.querySelector('#' + prefijo + '-id').textContent = boleto.id_boleto;
-  document.querySelector('#' + prefijo + '-corrida').textContent = boleto.id_corrida;
-  document.querySelector('#' + prefijo + '-asiento').textContent = boleto.id_asiento;
-  document.querySelector('#' + prefijo + '-tramo').textContent =
-    boleto.orden_escala_origen + ' → ' + boleto.orden_escala_destino;
-  document.querySelector('#' + prefijo + '-estado').textContent = boleto.estado;
-  contenedor.hidden = false;
+function enteroPositivo(valor) {
+  return Number.isInteger(valor) && valor >= 1 && valor <= ID_MAXIMO;
 }
 
 // POST /api/boletos  (trg_before_boleto_traslape, INSERT)
-prepararEnvio(venta, mensajeVenta, async (campos) => {
-  resultadoVenta.hidden = true;
-  const datos = {
-    id_corrida: Number(campos.get('id_corrida')),
-    id_pasajero: Number(campos.get('id_pasajero')),
-    id_asiento: Number(campos.get('id_asiento')),
-    orden_escala_origen: Number(campos.get('orden_escala_origen')),
-    orden_escala_destino: Number(campos.get('orden_escala_destino')),
-  };
-  const descuento = numeroOpcional(campos.get('id_descuento'));
-  if (descuento !== undefined) datos.id_descuento = descuento;
+router.post('/boletos', async (req, res) => {
+  const {
+    id_corrida: idCorrida,
+    nombre_pasajero: nombre,
+    id_asiento: idAsiento,
+    orden_escala_origen: origen,
+    orden_escala_destino: destino,
+  } = req.body || {};
 
-  const boleto = await solicitarApi('/boletos', { metodo: 'POST', datos });
+  if (![idCorrida, idAsiento, origen, destino].every(enteroPositivo)) {
+    return res.status(400).json({
+      error: 'Se requiere id_corrida, id_asiento, orden_escala_origen y orden_escala_destino (enteros positivos)',
+    });
+  }
+  if (typeof nombre !== 'string' || !nombre.trim() || nombre.trim().length > 120 || nombre.includes('\0')) {
+    return res.status(400).json({ error: 'El nombre del pasajero debe tener entre 1 y 120 caracteres válidos' });
+  }
+  if (origen >= destino) {
+    return res.status(400).json({ error: 'La escala de origen debe ser anterior a la de destino' });
+  }
 
-  mostrarBoleto(boleto, 'boleto', resultadoVenta);
-  if (!cambio.elements.id_boleto.value) cambio.elements.id_boleto.value = boleto.id_boleto;
-  mostrarMensaje(mensajeVenta,
-    'Boleto ' + boleto.id_boleto + ' emitido: asiento ' + boleto.id_asiento
-    + ', tramo ' + boleto.orden_escala_origen + ' → ' + boleto.orden_escala_destino + '.',
-    'exito');
+  // La corrida permanece bloqueada mientras se registra la venta.
+  const { rows: [boleto] } = await db.query(
+    `INSERT INTO boleto (id_corrida, nombre_pasajero, id_asiento, orden_escala_origen, orden_escala_destino, estado)
+     SELECT c.id_corrida, $2, $3, $4, $5, 'EMITIDO'
+     FROM corrida AS c
+     WHERE c.id_corrida = $1
+       AND c.estado = 'PROGRAMADA'
+       AND (SELECT COUNT(*) FROM corrida_escala AS e
+            WHERE e.id_corrida = c.id_corrida AND e.orden_escala IN ($4, $5)) = 2
+     FOR SHARE OF c
+     RETURNING ${CAMPOS_BOLETO}`,
+    [idCorrida, nombre.trim(), idAsiento, origen, destino]
+  );
+  if (!boleto) {
+    const [codigo, cuerpo] = await motivoRechazo(idCorrida, [origen, destino]);
+    return res.status(codigo).json(cuerpo);
+  }
+
+  res.status(201).json(boleto);
 });
 
-// PATCH /api/boletos/{id}/cambiar-asiento  (trg_before_boleto_traslape, UPDATE)
-prepararEnvio(cambio, mensajeCambio, async (campos) => {
-  resultadoCambio.hidden = true;
-  const id = campos.get('id_boleto');
-  const datos = { id_asiento: Number(campos.get('id_asiento')) };
-  const origen = numeroOpcional(campos.get('orden_escala_origen'));
-  const destino = numeroOpcional(campos.get('orden_escala_destino'));
-  if (origen !== undefined) datos.orden_escala_origen = origen;
-  if (destino !== undefined) datos.orden_escala_destino = destino;
+// PATCH /api/boletos/:id/cambiar-asiento  (trg_before_boleto_traslape, UPDATE)
+router.patch('/boletos/:id/cambiar-asiento', async (req, res) => {
+  if (!idValido(req.params.id)) {
+    return res.status(400).json({ error: 'El ID del boleto debe ser un entero positivo' });
+  }
+  const {
+    id_asiento: idAsiento,
+    orden_escala_origen: origen,
+    orden_escala_destino: destino,
+  } = req.body || {};
+  if (!enteroPositivo(idAsiento)) {
+    return res.status(400).json({ error: 'Se requiere id_asiento (entero positivo)' });
+  }
+  for (const orden of [origen, destino]) {
+    if (orden != null && !enteroPositivo(orden)) {
+      return res.status(400).json({ error: 'Las escalas deben ser enteros positivos' });
+    }
+  }
 
-  const boleto = await solicitarApi('/boletos/' + id + '/cambiar-asiento', {
-    metodo: 'PATCH',
-    datos,
-  });
+  const idBoleto = Number(req.params.id);
+  const { rows: [actual] } = await db.query(
+    `SELECT b.id_corrida, b.estado, b.orden_escala_origen, b.orden_escala_destino
+     FROM boleto AS b WHERE b.id_boleto = $1`,
+    [idBoleto]
+  );
+  if (!actual) return res.status(404).json({ error: 'El boleto no existe' });
+  if (actual.estado === 'CANCELADO') {
+    return res.status(409).json({ error: 'El boleto está cancelado y no se puede modificar' });
+  }
 
-  mostrarBoleto(boleto, 'cambio', resultadoCambio);
-  mostrarMensaje(mensajeCambio,
-    'Boleto ' + boleto.id_boleto + ' reubicado al asiento ' + boleto.id_asiento + '.',
-    'exito');
+  const nuevoOrigen = origen ?? actual.orden_escala_origen;
+  const nuevoDestino = destino ?? actual.orden_escala_destino;
+  if (nuevoOrigen >= nuevoDestino) {
+    return res.status(400).json({ error: 'La escala de origen debe ser anterior a la de destino' });
+  }
+  if (origen != null || destino != null) {
+    const { rowCount } = await db.query(
+      `SELECT 1 FROM corrida_escala WHERE id_corrida = $1 AND orden_escala = ANY($2::int[]) HAVING COUNT(*) = 2`,
+      [actual.id_corrida, [nuevoOrigen, nuevoDestino]]
+    );
+    if (rowCount === 0) return res.status(400).json({ error: 'El tramo no existe en el itinerario de la corrida' });
+  }
+
+  const { rows: [boleto] } = await db.query(
+    `UPDATE boleto
+     SET id_asiento = $2, orden_escala_origen = $3, orden_escala_destino = $4
+     WHERE id_boleto = $1 AND estado <> 'CANCELADO'
+     RETURNING ${CAMPOS_BOLETO}`,
+    [idBoleto, idAsiento, nuevoOrigen, nuevoDestino]
+  );
+  if (!boleto) return res.status(409).json({ error: 'El boleto está cancelado y no se puede modificar' });
+
+  res.json(boleto);
 });
+
+async function motivoRechazo(idCorrida, ordenes) {
+  const { rows: [corrida] } = await db.query('SELECT estado FROM corrida WHERE id_corrida = $1', [idCorrida]);
+  if (!corrida) return [404, { error: `La corrida ${idCorrida} no existe` }];
+  if (corrida.estado !== 'PROGRAMADA') {
+    return [409, { error: `La corrida ${idCorrida} no está programada (estado ${corrida.estado})` }];
+  }
+  return [400, { error: `El tramo ${ordenes.join(' → ')} no existe en el itinerario de la corrida ${idCorrida}` }];
+}
+
+module.exports = router;

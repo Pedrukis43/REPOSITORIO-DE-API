@@ -12,8 +12,8 @@ Enum estado_corrida {
 }
 
 Enum estado_boleto {
-  VIGENTE
-  USADO
+  EMITIDO
+  CONFIRMADO
   CANCELADO
 }
 
@@ -224,17 +224,17 @@ Table descuento {
 Table boleto {
   id_boleto int [pk, increment]
   id_corrida int [not null, ref: > corrida.id_corrida]
-  id_pasajero int [not null, ref: > pasajero.id_pasajero]
-  id_asiento int [not null, ref: > asiento.id_asiento]
-  id_escala_origen int [not null, ref: > corrida_escala.id_corrida_escala]
-  id_escala_destino int [not null, ref: > corrida_escala.id_corrida_escala]
-  id_descuento int [ref: > descuento.id_descuento]
-  id_boleto_redondo int [ref: - boleto.id_boleto, note: 'Boleto de regreso (viaje redondo)']
-  precio_base decimal(10,2) [not null]
-  monto_descuento decimal(10,2) [not null, default: 0]
-  total decimal(10,2) [not null]
-  estado estado_boleto [not null, default: 'VIGENTE']
-  fecha_compra datetime [not null]
+  nombre_pasajero varchar(120) [not null]
+  id_asiento int [not null]
+  orden_escala_origen int [not null]
+  orden_escala_destino int [not null]
+  estado estado_boleto [not null, default: 'EMITIDO']
+  fecha_compra timestamp [not null, default: `now()`]
+  fecha_cancelacion timestamp
+
+  indexes {
+    (id_corrida, id_asiento, estado)
+  }
 }
 
 // Un registro por tramo ocupado

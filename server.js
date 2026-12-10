@@ -3,6 +3,7 @@ const express = require('express');
 const app = express();
 app.use(express.json());
 app.use('/api/corridas', require('./corridas'));
+app.use('/api', require('./boletos'));   
 app.use('/api', require('./equipaje'));
 
 // Convierte los errores en respuestas que la pantalla puede mostrar
