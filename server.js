@@ -3,8 +3,12 @@ const express = require('express');
 const app = express();
 app.use(express.json());
 app.use('/api/corridas', require('./corridas'));
-app.use('/api', require('./boletos'));   
+app.use('/api', require('./boletos'));
 app.use('/api', require('./equipaje'));
+
+app.use('/api', (_req, res) => {
+  res.status(404).json({ error: 'Esta operación todavía no está disponible en la API' });
+});
 
 // Convierte los errores en respuestas que la pantalla puede mostrar
 app.use((err, req, res, next) => {
